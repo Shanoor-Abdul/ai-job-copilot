@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { settingsSchema,importSchema,commentText } from "@/lib/agent/domain";
+import { recordEvent } from "@/lib/agent/application-events";
 import { getSettings,importOpportunity,runAgent,draftFor,executeEmail,reviewWithAI } from "@/lib/agent/workflow";
 export const runtime="nodejs";
 export const maxDuration=300;
@@ -14,7 +15,7 @@ const form=z.discriminatedUnion("action",[
   z.object({action:z.literal("draft"),id:z.uuid()}),
   z.object({action:z.literal("analyze"),id:z.uuid()}),
   z.object({action:z.literal("send"),id:z.uuid(),confirm:z.literal(true)}),
-  z.object({action:z.literal("status"),id:z.uuid(),status:z.enum(["approved","applied","interview","rejected","withdrawn"])}),
+  z.object({action:z.literal("status"),id:z.uuid(),status:z.enum(["approved","interview","rejected","withdrawn"])}),
   z.object({action:z.literal("comment"),id:z.uuid(),markPosted:z.boolean().default(false)})
 ]);
 async function userId(){const supabase=await createClient();const {data:{user}}=await supabase.auth.getUser();return user?.id;}
@@ -52,9 +53,9 @@ export async function POST(request:NextRequest){
       case "status":{
         const {data,error}=await db.from("agent_opportunities").update({status:p.status}).eq("user_id",id).eq("id",p.id).neq("email_status","sending").neq("email_status","uncertain").select("id");if(error||!data?.length)return jsonError("Opportunity unavailable or delivery still unconfirmed.",409);return NextResponse.json({ok:true});}
       case "comment":{
-        const {data,error}=await db.from("agent_opportunities").select("title,email_status").eq("user_id",id).eq("id",p.id).single();
+        const {data,error}=await db.from("agent_opportunities").select("id,title,company,portal,source_url,email_status,comment_status").eq("user_id",id).eq("id",p.id).single();
         if(error||data.email_status!=="sent")return jsonError("A confirmed email is required before using this comment.",409);
-        if(p.markPosted){const {error:e}=await db.from("agent_opportunities").update({comment_status:"posted"}).eq("id",p.id).eq("user_id",id);if(e)throw new Error("Could not record comment.");}
+        if(p.markPosted){if(data.comment_status==="posted")return jsonError("Comment already recorded.",409);const {error:e}=await db.from("agent_opportunities").update({comment_status:"posted",comment_posted_at:new Date().toISOString(),comment_evidence:"User marked comment as posted"}).eq("id",p.id).eq("user_id",id);if(e)throw new Error("Could not record comment.");await recordEvent(db,id,data,"comment","user_confirmed",data.source_url,"User marked comment as posted.");}
         return NextResponse.json({comment:commentText(data.title)});}
     }
   }catch(error){return jsonError(error instanceof Error?error.message:"Workflow request failed.",409);}

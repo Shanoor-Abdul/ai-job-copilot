@@ -1,0 +1,78 @@
+import { NextRequest,NextResponse } from "next/server";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { adapters,providerConfigured,openCloudBrowser,finishCloudBrowser,disconnectCloudBrowser } from "@/lib/agent/cloud-browser";
+import { namedPortals,knownPortalHomes } from "@/lib/agent/portal-domain";
+import { approvePortalApplication,executeBrowserApplication,executeBrowserComment } from "@/lib/agent/browser-actions";
+import { recordEvent } from "@/lib/agent/application-events";
+import { deliveryKey } from "@/lib/agent/domain";
+export const runtime="nodejs";
+export const maxDuration=300;
+const bodySchema=z.discriminatedUnion("action",[
+  z.object({action:z.literal("open"),portal:z.enum(namedPortals),confirm:z.literal(true)}),
+  z.object({action:z.literal("finish"),portal:z.enum(namedPortals),confirmed:z.boolean()}),
+  z.object({action:z.literal("disconnect"),portal:z.enum(namedPortals)}),
+  z.object({action:z.literal("approve"),id:z.uuid(),portal:z.enum(namedPortals),url:z.url().refine(x=>x.startsWith("https://")),channel:z.enum(["portal","career_page"]),confirm:z.literal(true)}),
+  z.object({action:z.literal("prepare"),id:z.uuid()}),
+  z.object({action:z.literal("submit"),id:z.uuid(),confirm:z.literal(true)}),
+  z.object({action:z.literal("auto_comment"),id:z.uuid(),confirm:z.literal(true)}),
+  z.object({action:z.literal("record_application"),id:z.uuid(),channel:z.enum(["portal","career_page"]),url:z.url().refine(x=>x.startsWith("https://")),evidence:z.string().trim().min(3).max(1000),confirm:z.literal(true)}),
+  z.object({action:z.literal("record_comment"),id:z.uuid(),evidence:z.string().trim().min(3).max(1000),confirm:z.literal(true)}),
+]);
+async function userId(){const c=await createClient();const {data:{user}}=await c.auth.getUser();return user?.id;}
+const err=(error:string,status:number)=>NextResponse.json({error},{status});
+export async function GET(){
+  const id=await userId();if(!id)return err("Sign in first.",401);
+  try{
+    const db=createAdminClient(),configured=adapters();
+    const [connections,events,sources]=await Promise.all([
+      db.from("agent_portal_connections").select("portal,status,manual_expires_at,last_checked_at,last_error").eq("user_id",id),
+      db.from("agent_application_events").select("*").eq("user_id",id).order("created_at",{ascending:false}).limit(250),
+      db.from("agent_source_checks").select("*").eq("user_id",id).order("checked_at",{ascending:false}).limit(100)
+    ]);
+    if(connections.error||events.error||sources.error)throw new Error("Cloud workflow migration required.");
+    const portals=namedPortals.map(portal=>({portal,available:!!(knownPortalHomes[portal]||configured.some(a=>a.portal===portal)),adapter:configured.some(a=>a.portal===portal),sources:configured.find(a=>a.portal===portal)?.sources.map(s=>s.channel)||[],application:!!configured.find(a=>a.portal===portal)?.application,comment:!!configured.find(a=>a.portal===portal)?.comment,...connections.data?.find(c=>c.portal===portal)}));
+    return NextResponse.json({providerConfigured:providerConfigured(),portals,events:events.data,sources:sources.data});
+  }catch{return err("Apply the cloud workflow migration and check the adapter configuration.",503);}
+}
+export async function POST(request:NextRequest){
+  if(request.headers.get("origin")!==new URL(process.env.APP_ORIGIN||request.url).origin)return err("Invalid origin.",403);
+  const id=await userId();if(!id)return err("Sign in first.",401);
+  const parsed=bodySchema.safeParse(await request.json().catch(()=>null));if(!parsed.success)return err("Invalid browser action or missing confirmation.",400);
+  const db=createAdminClient(),p=parsed.data;
+  try{
+    switch(p.action){
+      case "open":return NextResponse.json(await openCloudBrowser(db,id,p.portal));
+      case "finish":await finishCloudBrowser(db,id,p.portal,p.confirmed);return NextResponse.json({ok:true});
+      case "disconnect":await disconnectCloudBrowser(db,id,p.portal);return NextResponse.json({ok:true});
+      case "approve":await approvePortalApplication(db,id,p.id,p.portal,p.url,p.channel);return NextResponse.json({ok:true});
+      case "prepare":return NextResponse.json(await executeBrowserApplication(db,id,p.id,false));
+      case "submit":return NextResponse.json(await executeBrowserApplication(db,id,p.id,true));
+      case "auto_comment":return NextResponse.json(await executeBrowserComment(db,id,p.id));
+      case "record_application":{
+        const j=await db.from("agent_opportunities").select("*").eq("user_id",id).eq("id",p.id).single();
+        if(j.error||!j.data||(j.data.email_status==="sending"||j.data.status==="sending"))throw new Error("Opportunity unavailable or email in progress.");
+        const job=j.data;
+        if(job.application_channel&&job.application_channel!=="email")throw new Error("Application already recorded.");
+        // User attestation is distinct from an automated receipt; prevent future automated submission of the same employer/role.
+        const key=deliveryKey("",job.company,job.title);
+        const reservation=await db.from("agent_deliveries").upsert({user_id:id,dedupe_key:key,opportunity_id:p.id,status:"sent"},{onConflict:"user_id,dedupe_key",ignoreDuplicates:true});if(reservation.error)throw new Error("Could not record duplicate lock.");
+        const update=await db.from("agent_opportunities").update({status:"applied",application_channel:p.channel,application_url:p.url,applied_at:new Date().toISOString(),application_confirmation:p.evidence}).eq("user_id",id).eq("id",p.id).neq("email_status","sending").neq("status","sending");
+        if(update.error)throw new Error("Could not save application confirmation.");
+        await recordEvent(db,id,job,p.channel,"user_confirmed",p.url,p.evidence);return NextResponse.json({ok:true});
+      }
+      case "record_comment":{
+        const j=await db.from("agent_opportunities").select("*").eq("id",p.id).eq("user_id",id).single();
+        if(j.error||!j.data||j.data.email_status!=="sent"||j.data.comment_status==="posted")throw new Error("Confirmed email and unpublished comment required.");
+        const update=await db.from("agent_opportunities").update({comment_status:"posted",comment_posted_at:new Date().toISOString(),comment_evidence:p.evidence}).eq("id",p.id).eq("user_id",id).eq("comment_status","not_posted");
+        if(update.error)throw new Error("Could not save comment.");
+        await recordEvent(db,id,j.data,"comment","user_confirmed",j.data.source_url,p.evidence);return NextResponse.json({ok:true});
+      }
+    }
+  }catch(e){
+    // SDK errors can include provider request details; expose only safe app-authored messages.
+    const message=e instanceof Error&&!(e.name.includes("API")||e.name.includes("Browser")||/api key|connectUrl|wss:\/\//i.test(e.message))?e.message:"Cloud provider operation failed. Check configuration and session state.";
+    return err(message.slice(0,350),409);
+  }
+}

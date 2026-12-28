@@ -1,10 +1,14 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { canonicalUrl, defaultSettings, settingsSchema, matchJob, deliveryKey, applicationText, isRecent, type Settings, type ImportJob } from "./domain";
+import { collectPortals } from "./portal-worker";
+import { executeBrowserApplication,executeBrowserComment } from "./browser-actions";
+import { recordEvent } from "./application-events";
+import { explicitCvEmail,type SourceCheck } from "./portal-domain";
 import { analyzeOpportunity } from "./analysis";
 import { accessToken,buildMime,sendGmail,gmailReplyCount,findSentApplication } from "./gmail";
 type Db=ReturnType<typeof createAdminClient>;
 type Profile={full_name:string|null;resume_path:string|null;tech_stack?:string[]|null;skills?:string[]|null};
-type Opportunity=ImportJob & {id:string;status:string;email_status:string;score:number|null;gmail_thread_id:string|null;gmail_message_id:string|null;comment_status:string;ai_analysis:unknown};
+type Opportunity=ImportJob & {id:string;status:string;email_status:string;score:number|null;gmail_thread_id:string|null;gmail_message_id:string|null;comment_status:string;ai_analysis:unknown;planned_channel?:string|null;application_channel?:string|null;recruiter_name?:string|null;public_cv_request?:boolean};
 const fail=(error:unknown)=>{if(error)throw new Error("Database operation failed. Check the workflow migration.");};
 export async function getSettings(db:Db,userId:string):Promise<Settings>{
   const {data,error}=await db.from("agent_settings").select("*").eq("user_id",userId).maybeSingle();fail(error);
@@ -39,14 +43,21 @@ export async function reviewWithAI(db:Db,userId:string,id:string){
 export async function executeEmail(db:Db,userId:string,id:string,automatic=false){
   const [job,settings,profile]=await Promise.all([readOpportunity(db,userId,id),getSettings(db,userId),getProfile(db,userId)]);
   if(settings.mode==="discover")throw new Error("Discovery-only mode is enabled.");
-  if(!job.email_verified||!job.recruiter_email)throw new Error("The hiring post must contain a confirmed public CV-request email.");
+  if(!job.recruiter_email)throw new Error("The hiring post must contain a CV-request email.");
+  if(!job.email_verified){
+    if(!automatic||!settings.allow_discovered_email||!settings.ai_enabled||!job.public_cv_request||explicitCvEmail(job.description)!==job.recruiter_email.toLowerCase())throw new Error("Public CV-request email needs manual verification.");
+    // Re-evaluate current confirmed facts and mandatory eligibility; never act on a stale model result.
+    const eligibility=await reviewWithAI(db,userId,id);
+    if(eligibility.verdict!=="strong"||eligibility.mandatoryEligibility!=="confirmed"||eligibility.gaps.length)throw new Error("Mandatory eligibility is uncertain. Review application manually.");
+  }
   if(!isRecent(job.published_at,settings.lookback_hours))throw new Error("Publication date is missing or outside your search window.");
+  if(job.planned_channel||job.application_channel)throw new Error("A portal application has been planned or completed.");
   if(job.email_status!=="not_sent"||!["new","review","approved"].includes(job.status))throw new Error("Application was already processed or is not eligible for sending.");
   if(automatic&&(!settings.enabled||settings.mode!=="auto_email"||!matchJob(job,settings,profileSkills(profile)).eligible))throw new Error("Automatic sending is not authorized or the match threshold was not met.");
   if(!profile.resume_path?.startsWith(userId+"/")||!settings.candidate_facts.trim()||!profile.full_name?.trim())throw new Error("Upload a resume and save verified facts and name first.");
   const draft=await draftFor(db,userId,id);
   const token=await accessToken(userId);
-  if(await findSentApplication(token,job.recruiter_email,job.title))throw new Error("Possible duplicate in Gmail Sent. Review it before applying again.");
+  if(await findSentApplication(token,job.recruiter_email,job.title)){await recordEvent(db,userId,job,"email","duplicate",job.recruiter_email,"Possible matching message in Gmail Sent.");throw new Error("Possible duplicate in Gmail Sent. Review it before applying again.");}
   const {data:file,error:fileError}=await db.storage.from("resumes").download(profile.resume_path);
   if(fileError||!file||file.size>5*1024*1024)throw new Error("Could not load private resume.");
   const filename=profile.resume_path.split("/").pop()||"resume.pdf";
@@ -62,16 +73,18 @@ export async function executeEmail(db:Db,userId:string,id:string,automatic=false
     const receipt=await sendGmail(token,raw);
     const now=new Date().toISOString();
     const [a,b]=await Promise.all([
-      db.from("agent_opportunities").update({status:"sent",email_status:"sent",gmail_message_id:receipt.id,gmail_thread_id:receipt.threadId||null,sent_at:now}).eq("user_id",userId).eq("id",id),
+      db.from("agent_opportunities").update({status:"sent",email_status:"sent",application_channel:"email",applied_at:now,application_confirmation:receipt.id,gmail_message_id:receipt.id,gmail_thread_id:receipt.threadId||null,sent_at:now}).eq("user_id",userId).eq("id",id),
       db.from("agent_deliveries").update({status:"sent"}).eq("user_id",userId).eq("dedupe_key",key)
     ]);
     if(a.error||b.error)throw new Error("Delivery receipt could not be fully stored");
+    await recordEvent(db,userId,job,"email","confirmed",job.recruiter_email,receipt.id||null);
     return receipt;
   }catch{
     await Promise.all([
       db.from("agent_opportunities").update({status:"uncertain",email_status:"uncertain"}).eq("user_id",userId).eq("id",id).eq("email_status","sending"),
       db.from("agent_deliveries").update({status:"uncertain"}).eq("user_id",userId).eq("dedupe_key",key).eq("status","sending")
     ]);
+    await recordEvent(db,userId,job,"email","uncertain",job.recruiter_email,"Gmail or receipt storage did not confirm the complete operation.").catch(()=>{});
     throw new Error("Delivery outcome uncertain. Check Gmail Sent; automatic retry is blocked.");
   }
 }
@@ -80,11 +93,12 @@ export async function runAgent(db:Db,userId?:string){
   const {data,error}=await db.rpc("agent_claim",{p_user:userId||null});fail(error);
   const claimed=(data as Claim[]|null)?.[0];if(!claimed)return null;
   const id=claimed.user_id,settings=settingsSchema.parse(claimed);
-  const report={newJobs:0,checked:0,matched:0,sent:0,replies:0,aiReviewed:0,skipped:0,limitations:["LinkedIn feed and private portal jobs are not polled directly; import posts manually or use an authorized browser connector.","Unknown publication dates excluded from automatic matching."],errors:[] as string[]};
+  const report={newJobs:0,checked:0,matched:0,sent:0,replies:0,aiReviewed:0,skipped:0,portalApplied:0,commentsPosted:0,sourceChecks:[] as SourceCheck[],limitations:["Only administrator-authorized portal adapters are polled.","Unknown publication dates excluded from automatic matching."],errors:[] as string[]};
   let status="success",runId:string|null=null,aiAttempts=0,emailAttempts=0;
   try{
     const run=await db.from("agent_runs").insert({user_id:id}).select("id").single();fail(run.error);if(!run.data)throw new Error("Unable to create run report");runId=run.data.id;
     const profile=await getProfile(db,id);
+    try{report.sourceChecks=await collectPortals(db,id,settings,runId!);report.newJobs+=report.sourceChecks.reduce((sum,r)=>sum+r.new_count,0);if(report.sourceChecks.some(r=>r.status!=="success"))report.errors.push("Some selected portal sources were not fully checked. See source coverage.");}catch{report.errors.push("Cloud portal collection failed; public sources will still be checked.");}
     const sync=await db.from("job_sync_runs").select("status,completed_at,source_results").order("started_at",{ascending:false}).limit(1).maybeSingle();
     if(sync.error||!sync.data)report.limitations.push("No public-board sync report available; configure job collection.");else report.limitations.push("Latest public-board sync: "+sync.data.status+" at "+(sync.data.completed_at||"in progress"));
     const cutoff=new Date(Date.now()-settings.lookback_hours*3600000).toISOString();
@@ -96,7 +110,7 @@ export async function runAgent(db:Db,userId?:string){
     for(const j of (jobs||[]).slice(0,500)){
       const portal=({greenhouse:"Greenhouse",lever:"Lever",ashby:"Ashby"} as const)[j.source as "greenhouse"|"lever"|"ashby"]||"Other";
       if(!j.apply_url?.startsWith("https://"))continue;
-      const input:ImportJob={portal,external_id:j.external_id,source_url:j.apply_url,title:j.title,company:j.company_name,location:[j.location_text,j.city,j.country].filter(Boolean).join(" "),description:(j.description||"").slice(0,20000),published_at:j.published_at,recruiter_email:null,email_verified:false};
+      const input:ImportJob={portal,external_id:j.external_id,source_url:j.apply_url,title:j.title,company:j.company_name,location:[j.location_text,j.city,j.country].filter(Boolean).join(" "),description:(j.description||"").slice(0,20000),published_at:j.published_at,recruiter_email:null,email_verified:false,discovery_channel:"public_board"};
       // Keep only role/location matches from global board; private imported posts remain visible regardless of match.
       if(matchJob(input,settings,profileSkills(profile)).eligible)candidates.push({...input,user_id:id,canonical_url:canonicalUrl(input.source_url)});
     }
@@ -112,10 +126,18 @@ export async function runAgent(db:Db,userId?:string){
         try{await reviewWithAI(db,id,job.id);report.aiReviewed++;}catch{report.errors.push("AI analysis unavailable");}
       }
       // Automated email is bounded and only acts on explicitly user-verified recruiter requests.
-      if(match.eligible&&job.email_verified&&job.email_status==="not_sent"&&settings.enabled&&settings.mode==="auto_email"&&emailAttempts<3){
+      if(match.eligible&&(job.email_verified||(settings.allow_discovered_email&&job.public_cv_request&&!!job.recruiter_email))&&job.email_status==="not_sent"&&!job.planned_channel&&!job.application_channel&&settings.enabled&&settings.mode==="auto_email"&&emailAttempts<3){
         emailAttempts++;
         try{await executeEmail(db,id,job.id,true);report.sent++;}catch(e){report.errors.push(e instanceof Error?e.message:"Email failed");}
       }
+    }
+    if(settings.enabled&&settings.allow_portal_submit&&settings.mode!=="discover"){
+      const queue=await db.from("agent_opportunities").select("id").eq("user_id",id).eq("status","approved").eq("email_status","not_sent").not("planned_channel","is",null).gte("published_at",cutoff).limit(1);
+      fail(queue.error);for(const job of queue.data||[]){try{await executeBrowserApplication(db,id,job.id,true,true);report.portalApplied++;}catch{report.errors.push("Approved browser application needs review or confirmation.");}}
+    }
+    if(settings.enabled&&settings.allow_comment&&settings.mode!=="discover"){
+      const queue=await db.from("agent_opportunities").select("id").eq("user_id",id).eq("email_status","sent").eq("comment_status","not_posted").not("recruiter_name","is",null).gte("published_at",cutoff).limit(1);
+      fail(queue.error);for(const job of queue.data||[]){try{await executeBrowserComment(db,id,job.id);report.commentsPosted++;}catch{report.errors.push("Comment requires permitted adapter or manual review.");}}
     }
     const {data:sent,error:sentError}=await db.from("agent_opportunities").select("id,gmail_thread_id,gmail_message_id,reply_count").eq("user_id",id).eq("email_status","sent").not("gmail_thread_id","is",null).order("sent_at",{ascending:false}).limit(10);fail(sentError);
     if(sent?.length){

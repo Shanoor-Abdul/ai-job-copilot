@@ -38,3 +38,33 @@ test("draft only uses provided facts; comment has no private details",()=>{
   assert.match(applicationText({title:"React Developer",company:"Example"},"Confirmed React experience","Abdul"),/Confirmed React experience/);
   assert.equal(commentText("React Developer"),"Interested in the React Developer role. I have shared my updated CV and details via email. Kindly review and let me know if you need any further information. Thank you!");
 });
+
+import { explicitCvEmail,isAllowedPortalUrl,isWithinPrefix,adapterSchema,portalPermissionSchema } from "../src/lib/agent/portal-domain.ts";
+test("only exact explicit CV requests yield an automatic email candidate",()=>{
+  assert.equal(explicitCvEmail("Hiring now. Send your updated CV to jobs@example.com"),"jobs@example.com");
+  assert.equal(explicitCvEmail("Contact jobs@example.com for information"),null);
+  assert.equal(explicitCvEmail("Send CV to a@example.com. Send resume to b@example.com"),null);
+});
+test("cloud browser domain boundary blocks suffix spoofing and credential URLs",()=>{
+  assert.equal(isAllowedPortalUrl("https://jobs.example.com/list",["example.com"]),true);
+  assert.equal(isAllowedPortalUrl("https://notexample.com/list",["example.com"]),false);
+  assert.equal(isAllowedPortalUrl("https://example.com.evil.test",["example.com"]),false);
+  assert.equal(isAllowedPortalUrl("https://user:pass@example.com",["example.com"]),false);
+});
+test("form URL prefix is path and origin bounded",()=>{
+  assert.equal(isWithinPrefix("https://jobs.example.com/apply/22","https://jobs.example.com/apply"),true);
+  assert.equal(isWithinPrefix("https://jobs.example.com/application-admin","https://jobs.example.com/apply"),false);
+  assert.equal(isWithinPrefix("https://evil.test/apply/22","https://jobs.example.com/apply"),false);
+});
+test("new portal and external action permissions default to disabled",()=>{
+  const p=portalPermissionSchema.parse({});
+  assert.equal(p.portal_monitoring,false);
+  assert.equal(p.allow_portal_submit,false);
+  assert.equal(p.allow_comment,false);
+  assert.equal(p.allow_discovered_email,false);
+});
+test("adapter requires explicit allowed domains and distinct source definitions",()=>{
+  const a={portal:"Other",permissionNote:"Authorized by example site administrator",homeUrl:"https://jobs.example.com",allowedDomains:["jobs.example.com"],loginRequired:"#login",challenge:"#captcha",sources:[]};
+  assert.equal(adapterSchema.safeParse(a).success,true);
+  assert.equal(adapterSchema.safeParse({...a,homeUrl:"https://example.net"}).success,false);
+});

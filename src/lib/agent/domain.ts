@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { portalPermissionSchema,defaultPortalPermissions } from "./portal-domain.ts";
 export const portalNames = ["LinkedIn","NaukriGulf","Indeed","Bayt","GulfTalent","Glassdoor","Greenhouse","Lever","Ashby","Other"] as const;
-export const settingsSchema = z.object({
+export const settingsSchema = portalPermissionSchema.extend({
   enabled: z.boolean(), interval_minutes: z.union([z.literal(30),z.literal(60),z.literal(180),z.literal(300),z.literal(720)]),
   lookback_hours: z.number().int().min(1).max(168), mode: z.enum(["discover","review","auto_email"]),
   min_score: z.number().int().min(0).max(100), titles: z.array(z.string().trim().min(1).max(120)).max(25),
@@ -8,13 +9,15 @@ export const settingsSchema = z.object({
   candidate_facts: z.string().trim().max(12000), ai_enabled: z.boolean(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
-export const defaultSettings: Settings = {enabled:false,interval_minutes:300,lookback_hours:48,mode:"review",min_score:75,titles:[],locations:[],candidate_facts:"",ai_enabled:false};
+export const defaultSettings: Settings = {...defaultPortalPermissions,enabled:false,interval_minutes:300,lookback_hours:48,mode:"review",min_score:75,titles:[],locations:[],candidate_facts:"",ai_enabled:false};
 export const importSchema = z.object({
   portal:z.enum(portalNames), external_id:z.string().trim().max(200).optional(), source_url:z.url().max(2000).refine(x=>/^https:\/\//i.test(x),"HTTPS URL required"),
   title:z.string().trim().min(1).max(200), company:z.string().trim().min(1).max(200),
   location:z.string().trim().max(250).default(""), description:z.string().trim().max(20000).default(""),
   published_at:z.iso.datetime({offset:true}).nullable(), recruiter_email:z.email().max(254).nullable().default(null),
   email_verified:z.boolean().default(false),
+  recruiter_name:z.string().trim().max(200).nullable().optional(),
+  discovery_channel:z.enum(["manual","personal_feed","hiring_posts","jobs","career_page","public_board"]).default("manual"),
 }).refine(x=>!x.email_verified || (!!x.recruiter_email && x.description.toLowerCase().includes(x.recruiter_email.toLowerCase())), "Verified email must appear in the supplied hiring post");
 export type ImportJob = z.infer<typeof importSchema>;
 export function canonicalUrl(value:string) {
