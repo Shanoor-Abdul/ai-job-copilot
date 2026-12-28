@@ -1,7 +1,9 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, MapPin, Search, SlidersHorizontal, X } from "lucide-react";
+import { ApplicationTracker, type TrackedApplication } from "./application-tracker";
+import { AIJobAnalysis } from "./ai-job-analysis";
 import type { JobRecord } from "@/lib/jobs/types";
 
 type Job = Pick<JobRecord, "id" | "source" | "title" | "company_name" | "location_text" | "country" | "city" | "description" | "apply_url" | "published_at">;
@@ -48,6 +50,27 @@ export function JobExplorer({ jobs, initialTechStack }: { jobs: Job[]; initialTe
   const [page, setPage] = useState(1);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
+
+  const [applications, setApplications] = useState<TrackedApplication[]>([]);
+  const [trackerBusy, setTrackerBusy] = useState(false);
+  const [trackerError, setTrackerError] = useState("");
+  async function loadApplications() {
+    const response = await fetch("/api/applications", { cache: "no-store" });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || "Could not load applications.");
+    setApplications(body.applications || []);
+  }
+  useEffect(() => { void loadApplications().catch(error => setTrackerError(error.message)); }, []);
+  async function changeApplication(jobId: string, status?: string, notes?: string) {
+    setTrackerBusy(true); setTrackerError("");
+    try {
+      const response = await fetch("/api/applications", { method: status ? "PATCH" : "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({jobId, status, notes}) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Could not save application.");
+      await loadApplications();
+    } catch (error) { setTrackerError(error instanceof Error ? error.message : "Could not save application."); }
+    finally { setTrackerBusy(false); }
+  }
 
   async function persistSkills(next: string[]) {
     setSkills(next);
@@ -146,7 +169,9 @@ export function JobExplorer({ jobs, initialTechStack }: { jobs: Job[]; initialTe
     {searchError && <p role="alert" className="text-xs text-rose-300">{searchError}</p>}
     <p className="text-xs text-slate-500">Search covers imported listings. Add more authorized company boards to expand coverage across Saudi Arabia, the UAE, India and worldwide.</p>
     <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400"><span>{filtered.length} jobs · {skills.length} profile skills</span><button type="button" onClick={() => { setMatchedOnly(!matchedOnly); setPage(1); }} className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 ${matchedOnly ? "border-violet-300/30 bg-violet-400/10 text-violet-200" : "border-white/10 text-slate-400"}`}><SlidersHorizontal size={13}/>{matchedOnly ? "Showing skill matches" : "Show skill matches only"}</button></div>
-    {visible.length === 0 ? <div className="rounded-xl border border-dashed border-white/[0.1] p-10 text-center"><p className="text-sm font-medium">No jobs match these filters</p><p className="mt-1 text-xs text-slate-500">Try another keyword or location, or show all jobs.</p><button type="button" onClick={() => { setQuery(""); setLocation(""); setAppliedQuery(""); setAppliedLocation(""); setSource("all"); setMatchedOnly(false); setJobResults(jobs); setPage(1); }} className="mt-3 rounded-lg border border-white/10 px-3 py-2 text-xs">Clear filters</button></div> : <div className="grid gap-3 xl:grid-cols-2">{visible.map(({ job, score: matchScore, matched }) => <article key={job.id} className="rounded-xl border border-white/[0.08] bg-[#0d111b] p-4 transition hover:border-violet-300/25"><div className="flex gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-sm font-semibold text-slate-300">{job.company_name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-medium">{job.title}</h3><p className="mt-1 text-xs text-slate-400">{job.company_name}</p></div><span className="rounded-lg border border-emerald-400/15 bg-emerald-400/[0.07] px-2.5 py-1 text-xs font-semibold text-emerald-300">{matchScore}% match</span></div><div className="mt-3 flex flex-wrap gap-3 text-[11px] text-slate-500"><span className="inline-flex items-center gap-1"><MapPin size={12}/>{job.location_text || "Location not specified"}</span><span>{timeAgo(job.published_at)}</span><span className="capitalize">{job.source.replace("_", " ")}</span></div>{matched.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{matched.slice(0, 6).map((skill) => <span key={skill} className="rounded-md bg-violet-400/[0.08] px-2 py-1 text-[10px] text-violet-200">{skill}</span>)}</div>}<div className="mt-3 flex items-center justify-end border-t border-white/[0.06] pt-3"><a target="_blank" rel="noreferrer" href={job.apply_url} className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-violet-300 hover:text-violet-200">View job <ArrowUpRight size={13}/></a></div></div></div></article>)}</div>}
+    {visible.length === 0 ? <div className="rounded-xl border border-dashed border-white/[0.1] p-10 text-center"><p className="text-sm font-medium">No jobs match these filters</p><p className="mt-1 text-xs text-slate-500">Try another keyword or location, or show all jobs.</p><button type="button" onClick={() => { setQuery(""); setLocation(""); setAppliedQuery(""); setAppliedLocation(""); setSource("all"); setMatchedOnly(false); setJobResults(jobs); setPage(1); }} className="mt-3 rounded-lg border border-white/10 px-3 py-2 text-xs">Clear filters</button></div> : <div className="grid gap-3 xl:grid-cols-2">{visible.map(({ job, score: matchScore, matched }) => <article key={job.id} className="rounded-xl border border-white/[0.08] bg-[#0d111b] p-4 transition hover:border-violet-300/25"><div className="flex gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-sm font-semibold text-slate-300">{job.company_name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-medium">{job.title}</h3><p className="mt-1 text-xs text-slate-400">{job.company_name}</p></div><span className="rounded-lg border border-emerald-400/15 bg-emerald-400/[0.07] px-2.5 py-1 text-xs font-semibold text-emerald-300">{matchScore}% match</span></div><div className="mt-3 flex flex-wrap gap-3 text-[11px] text-slate-500"><span className="inline-flex items-center gap-1"><MapPin size={12}/>{job.location_text || "Location not specified"}</span><span>{timeAgo(job.published_at)}</span><span className="capitalize">{job.source.replace("_", " ")}</span></div>{matched.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{matched.slice(0, 6).map((skill) => <span key={skill} className="rounded-md bg-violet-400/[0.08] px-2 py-1 text-[10px] text-violet-200">{skill}</span>)}</div>}<div className="mt-3 flex items-center justify-end border-t border-white/[0.06] pt-3"><a target="_blank" rel="noreferrer" href={job.apply_url} className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-violet-300 hover:text-violet-200">View job <ArrowUpRight size={13}/></a><button type="button" disabled={trackerBusy || applications.some(a=>a.job_id===job.id)} onClick={()=>void changeApplication(job.id)} className="ml-3 rounded-lg border border-white/10 px-3 py-2 text-xs disabled:opacity-50">{applications.some(a=>a.job_id===job.id) ? "Tracked" : "Save job"}</button></div><AIJobAnalysis key={job.id} job={{title:job.title.slice(0,180),company:job.company_name.slice(0,180),location:(job.location_text || "").slice(0,250),description:(job.description || "").slice(0,12000)}}/></div></div></article>)}</div>}
     {filtered.length > PAGE_SIZE && <div className="flex items-center justify-center gap-3 pt-2"><button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-xs disabled:opacity-40"><ChevronLeft size={14}/>Previous</button><span className="text-xs text-slate-500">Page {currentPage} of {pageCount}</span><button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)} className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-xs disabled:opacity-40">Next<ChevronRight size={14}/></button></div>}
+    {trackerError && <p role="alert" className="text-sm text-rose-300">{trackerError}</p>}
+    <ApplicationTracker applications={applications} busy={trackerBusy} update={changeApplication}/>
   </div>;
 }
