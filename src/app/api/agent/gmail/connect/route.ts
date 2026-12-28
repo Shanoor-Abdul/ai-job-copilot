@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
+import { gmailSetupIssues } from "@/lib/agent/integration-config";
 import { gmailConfig } from "@/lib/agent/gmail";
 export async function GET(){
   const supabase=await createClient();
   const {data:{user}}=await supabase.auth.getUser();
   if(!user)return NextResponse.json({error:"Sign in first."},{status:401});
+  const missing=gmailSetupIssues(process.env);
+  if(missing.length)return NextResponse.json({error:"Configure "+missing.join(", ")+" in .env.local and restart the app."},{status:503});
   try{
     const {client_id,redirect_uri}=gmailConfig();
     const state=randomBytes(32).toString("hex");

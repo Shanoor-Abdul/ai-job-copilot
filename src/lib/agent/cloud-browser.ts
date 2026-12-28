@@ -2,11 +2,12 @@ import Browserbase from "@browserbasehq/sdk";
 import { chromium,type Browser,type Page } from "playwright";
 import { z } from "zod";
 import { adapterSchema,knownPortalHomes,isAllowedPortalUrl,type PortalAdapter } from "./portal-domain";
+import { browserSetupIssues } from "./integration-config";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export type AgentDb=ReturnType<typeof createAdminClient>;
 export type Connection={user_id:string;portal:string;context_id:string|null;manual_session_id:string|null;manual_expires_at:string|null;status:string;lease_id:string;last_checked_at:string|null;last_error:string|null};
-export function providerConfigured(){return !!(process.env.BROWSERBASE_API_KEY&&process.env.BROWSERBASE_PROJECT_ID);}
+export function providerConfigured(){return browserSetupIssues(process.env).length===0;}
 export function provider(){
   if(!providerConfigured())throw new Error("Configure BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID first.");
   return new Browserbase({apiKey:process.env.BROWSERBASE_API_KEY!,timeout:12000,maxRetries:0});
@@ -82,6 +83,7 @@ async function liveView(id:string){
   return url.href;
 }
 export async function openCloudBrowser(db:AgentDb,userId:string,portal:string,target?:string){
+  if(!providerConfigured())throw new Error("Missing "+browserSetupIssues(process.env).join(", ")+". Add to .env.local and restart Next.js.");
   const config=portalConfig(portal);
   const destination=target||config.url;
   if(!isAllowedPortalUrl(destination,config.domains))throw new Error("Destination is outside this portal's permitted domains.");
@@ -106,9 +108,14 @@ export async function openCloudBrowser(db:AgentDb,userId:string,portal:string,ta
     const session=await launchSession(contextId,config.domains,true);createdSession=session.id;
     await updateConnection(db,row,{manual_session_id:session.id,manual_expires_at:session.expiresAt,status:"login_pending",last_error:null});
     const {browser,page}=await pageFor(session.connectUrl);
-    try{await navigateAllowed(page,destination,config.domains);}finally{await browser.close().catch(()=>{});}
+    let warning:string|undefined;
+    try{await navigateAllowed(page,destination,config.domains);}
+    catch(e){
+      if(target||!(page.url()==="about:blank"||isAllowedPortalUrl(page.url(),config.domains)))throw e;
+      warning="The portal did not load automatically. Use the live browser to open the permitted portal manually; do not bypass access restrictions.";
+    }finally{await browser.close().catch(()=>{});}
     const url=await liveView(session.id);createdSession=null;
-    return {liveUrl:url,expiresAt:session.expiresAt};
+    return {liveUrl:url,expiresAt:session.expiresAt,warning};
   }catch(e){
     if(createdSession){
       await releaseSession(createdSession).catch(()=>{});

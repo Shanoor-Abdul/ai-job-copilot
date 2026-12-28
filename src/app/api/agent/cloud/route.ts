@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { adapters,providerConfigured,openCloudBrowser,finishCloudBrowser,disconnectCloudBrowser } from "@/lib/agent/cloud-browser";
+import { browserSetupIssues } from "@/lib/agent/integration-config";
 import { namedPortals,knownPortalHomes } from "@/lib/agent/portal-domain";
 import { approvePortalApplication,executeBrowserApplication,executeBrowserComment } from "@/lib/agent/browser-actions";
 import { approveAdaptive,executeAdaptive,finishAdaptive } from "@/lib/agent/adaptive-career";
@@ -44,9 +45,10 @@ export async function GET(){
       db.from("agent_linkedin_oauth").select("expires_at").eq("user_id",id).maybeSingle(),
       db.from("agent_career_sessions").select("opportunity_id,state,expires_at").eq("user_id",id)
     ]);
-    if(connections.error||events.error||sources.error||linkedin.error||careers.error)throw new Error("Cloud workflow migration required.");
+    if(connections.error||events.error||sources.error)return err("Cloud workflow tables unavailable. Apply 20261230_cloud_portal_workflow.sql.",503);
+    if(linkedin.error||careers.error)return err("Adaptive workflow tables unavailable. Apply 20261231_adaptive_workflow.sql.",503);
     const portals=namedPortals.map(portal=>({portal,available:!!(knownPortalHomes[portal]||configured.some(a=>a.portal===portal)),adapter:configured.some(a=>a.portal===portal),sources:configured.find(a=>a.portal===portal)?.sources.map(s=>s.channel)||[],application:!!configured.find(a=>a.portal===portal)?.application,comment:!!configured.find(a=>a.portal===portal)?.comment,...connections.data?.find(c=>c.portal===portal)}));
-    return NextResponse.json({providerConfigured:providerConfigured(),linkedinConfigured:linkedInConfigured(),linkedinConnected:!!linkedin.data&&Date.parse(linkedin.data.expires_at)>Date.now(),careers:careers.data,portals,events:events.data,sources:sources.data});
+    return NextResponse.json({providerConfigured:providerConfigured(),browserSetupIssues:browserSetupIssues(process.env),linkedinConfigured:linkedInConfigured(),linkedinConnected:!!linkedin.data&&Date.parse(linkedin.data.expires_at)>Date.now(),careers:careers.data,portals,events:events.data,sources:sources.data});
   }catch{return err("Apply the cloud workflow migration and check the adapter configuration.",503);}
 }
 export async function POST(request:NextRequest){

@@ -5,7 +5,7 @@ import type { Settings } from "@/lib/agent/domain";
 type Portal={portal:string;available:boolean;adapter:boolean;sources:string[];application:boolean;comment:boolean;status?:string;manual_expires_at?:string;last_checked_at?:string;last_error?:string};
 type Event={id:string;company:string;job_title:string;portal:string;channel:string;outcome:string;destination:string|null;evidence:string|null;created_at:string};
 type Source={id:string;portal:string;channel:string;status:string;discovered:number;new_count:number;duplicates:number;old_count:number;unknown_dates:number;detail:string;checked_at:string};
-type CloudData={linkedinConfigured:boolean;linkedinConnected:boolean;careers:{opportunity_id:string;state:string;expires_at:string|null}[];providerConfigured:boolean;portals:Portal[];events:Event[];sources:Source[]};
+type CloudData={linkedinConfigured:boolean;linkedinConnected:boolean;careers:{opportunity_id:string;state:string;expires_at:string|null}[];providerConfigured:boolean;browserSetupIssues:string[];portals:Portal[];events:Event[];sources:Source[]};
 type Job={discovery_channel?:string;description?:string;location?:string;linkedin_post_urn?:string|null;recruiter_name?:string|null;id:string;title:string;company:string;portal:string;source_url:string;status:string;email_status:string;comment_status:string;application_url?:string|null;application_portal?:string|null;application_channel?:string|null;planned_channel?:string|null};
 const input="w-full rounded-lg border border-white/10 bg-[#101522] px-3 py-2 text-sm";
 const button="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold hover:bg-white/10 disabled:opacity-40";
@@ -33,7 +33,7 @@ export function CloudWorkspace({jobs,refresh}:{jobs:Job[];refresh:()=>Promise<vo
   useEffect(()=>{load().catch(e=>setMessage(e.message));},[load]);
   const action=async(payload:unknown,success:string,refreshParent=false)=>{
     setBusy(true);setMessage("");
-    try{const response=await fetch("/api/agent/cloud",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)}),body=await response.json();if(!response.ok)throw new Error(body.error);await load();if(refreshParent)await refresh();setMessage(success);return body;}
+    try{const response=await fetch("/api/agent/cloud",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)}),body=await response.json();if(!response.ok)throw new Error(body.error);try{await load();if(refreshParent)await refresh();}catch{setMessage("Action completed, but refreshing the dashboard failed. Reload to update status.");return body;}setMessage(body.warning||success);return body;}
     catch(e){setMessage(e instanceof Error?e.message:"Browser action failed");return null;}
     finally{setBusy(false);}
   };
@@ -44,6 +44,7 @@ export function CloudWorkspace({jobs,refresh}:{jobs:Job[];refresh:()=>Promise<vo
     <div className="rounded-xl border border-white/10 bg-[#0d111b] p-5 space-y-4">
       <div className="flex flex-wrap justify-between gap-2"><div><h3 className="font-semibold">Cloud browser connections</h3><p className="text-xs text-slate-400">Isolated browser sessions for your job portal accounts.</p></div><span className="text-xs text-slate-400">{cloud?.providerConfigured?"Browserbase configured":"Browserbase keys required"}</span></div>
       {message&&<p role="status" className="rounded-lg bg-violet-500/10 p-3 text-sm">{message}</p>}
+      {!!cloud?.browserSetupIssues?.length&&<p className="rounded-lg bg-amber-400/10 p-3 text-xs text-amber-200">Missing {cloud.browserSetupIssues.join(", ")}. Add these server credentials to .env.local and restart Next.js. Browserbase must support persistent sessions.</p>}
       {!cloud&&<button className={button} onClick={()=>void load().catch(e=>setMessage(e.message))}>Reload cloud workspace</button>}
       <div className="rounded-lg border border-white/10 p-3 space-y-2"><h4 className="font-medium">LinkedIn official API</h4><p className="text-xs text-slate-400">{cloud?.linkedinConnected?"Approved API connection active":"Not connected. LinkedIn approved read/write feed scopes required."}</p>{cloud?.linkedinConnected?<button className={button} disabled={busy} onClick={()=>void action({action:"disconnect_linkedin"},"Local LinkedIn API token removed. Revoke app in LinkedIn account settings if needed.")}>Disconnect API</button>:cloud?.linkedinConfigured?<a className={button} href="/api/agent/linkedin/connect">Authorize LinkedIn API</a>:<p className="text-xs text-amber-300">Set approved LinkedIn API client credentials and API version.</p>}</div>
       <div className="grid gap-3 md:grid-cols-2">

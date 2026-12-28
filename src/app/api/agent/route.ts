@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { settingsSchema,importSchema,commentText } from "@/lib/agent/domain";
 import { recordEvent } from "@/lib/agent/application-events";
 import { getSettings,importOpportunity,runAgent,draftFor,executeEmail,reviewWithAI } from "@/lib/agent/workflow";
+import { gmailSetupIssues } from "@/lib/agent/integration-config";
 export const runtime="nodejs";
 export const maxDuration=300;
 const form=z.discriminatedUnion("action",[
@@ -26,7 +27,7 @@ export async function GET(){
     const db=createAdminClient();
     const [settings,opportunities,runs,gmail]=await Promise.all([getSettings(db,id),db.from("agent_opportunities").select("*").eq("user_id",id).order("first_seen_at",{ascending:false}).limit(250),db.from("agent_runs").select("*").eq("user_id",id).order("started_at",{ascending:false}).limit(20),db.from("agent_gmail").select("connected_at").eq("user_id",id).maybeSingle()]);
     if(opportunities.error||runs.error||gmail.error)throw new Error("Database unavailable");
-    return NextResponse.json({settings,opportunities:opportunities.data,runs:runs.data,gmailConnected:!!gmail.data,aiConfigured:!!process.env.ANTHROPIC_API_KEY});
+    return NextResponse.json({settings,opportunities:opportunities.data,runs:runs.data,gmailConnected:!!gmail.data,gmailSetupIssues:gmailSetupIssues(process.env),aiConfigured:!!process.env.ANTHROPIC_API_KEY});
   }catch{return jsonError("Apply the agent workflow migration and configure Supabase.",503);}
 }
 export async function POST(request:NextRequest){

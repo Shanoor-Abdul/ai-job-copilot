@@ -5,7 +5,7 @@ import { defaultSettings,portalNames,type Settings } from "@/lib/agent/domain";
 
 type Opportunity={discovery_channel?:string;linkedin_post_urn?:string|null;recruiter_name?:string|null;application_url?:string|null;application_portal?:string|null;application_channel?:string|null;planned_channel?:string|null;id:string;title:string;company:string;portal:string;location:string;description:string;source_url:string;published_at:string|null;first_seen_at:string;last_checked_at:string;score:number|null;reasons:string[];status:string;email_status:string;comment_status:string;recruiter_email:string|null;email_verified:boolean;reply_count:number;ai_analysis:{verdict:string;summary:string;strengths:string[];gaps:string[]}|null};
 type Run={id:string;started_at:string;finished_at:string|null;status:string;report:{newJobs?:number;checked?:number;matched?:number;sent?:number;replies?:number;errors?:string[];limitations?:string[]}};
-type Workspace={settings:Settings;opportunities:Opportunity[];runs:Run[];gmailConnected:boolean;aiConfigured:boolean};
+type Workspace={settings:Settings;opportunities:Opportunity[];runs:Run[];gmailConnected:boolean;gmailSetupIssues:string[];aiConfigured:boolean};
 type Draft={to:string|null;subject:string;body:string;hasResume:boolean};
 const cls="w-full rounded-lg border border-white/10 bg-[#101522] px-3 py-2 text-sm text-slate-100";
 const btn="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold hover:bg-white/10 disabled:opacity-40";
@@ -31,6 +31,10 @@ export function AgentWorkspace(){
     finally{setBusy(false);}
   };
   const update=<K extends keyof Settings>(key:K,value:Settings[K])=>setSettings(s=>({...s,[key]:value}));
+  const extractResume=async(file?:File)=>{
+    setBusy(true);setMessage("");
+    try{const form=new FormData();if(file)form.set("file",file);const res=await fetch("/api/agent/resume-text",file?{method:"POST",body:form}:{cache:"no-store"});const body=await res.json();if(!res.ok)throw new Error(body.error);update("candidate_facts",body.text);setMessage("Resume text extracted. Review the facts before saving."+ (file?" This only extracts text; upload the resume under My profile to attach it to applications.":""));}catch(e){setMessage(e instanceof Error?e.message:"Resume extraction failed.");}finally{setBusy(false);}
+  };
   const save=()=>action({action:"settings",settings},"Settings saved.");
   const importJob=async(e:React.FormEvent)=>{
     e.preventDefault();
@@ -62,7 +66,7 @@ export function AgentWorkspace(){
         <label className="space-y-1 text-sm">Locations (comma separated)<CommaInput value={settings.locations} onChange={v=>update("locations",v)} placeholder="Saudi Arabia, UAE, Qatar, Remote"/></label>
       </div>
       <label className="block space-y-1 text-sm">Verified professional facts from your resume<textarea className={cls} rows={5} value={settings.candidate_facts} onChange={e=>update("candidate_facts",e.target.value)} maxLength={12000} placeholder="Experience, actual skills, availability, work authorization, projects and contact details you authorize sharing."/><span className="text-xs text-slate-400">Only these facts will be included in email and optional AI analysis. Do not include sensitive details you do not want sent to recruiters.</span></label>
-      <button className={btn} type="button" disabled={busy} onClick={async()=>{setBusy(true);try{const res=await fetch("/api/agent/resume-text");const body=await res.json();if(!res.ok)throw new Error(body.error);update("candidate_facts",body.text);setMessage("Resume text extracted. Review, remove private details, and confirm accuracy before saving.");}catch(e){setMessage(String(e));}finally{setBusy(false);}}}>Extract text from uploaded resume</button>
+      <div className="flex flex-wrap items-center gap-2"><button className={btn} type="button" disabled={busy||!data} onClick={()=>void extractResume()}>Extract text from uploaded resume</button><label className="text-xs text-slate-300">Or extract from a file<input type="file" accept=".pdf,.docx" disabled={busy||!data} className="block text-xs" onChange={e=>{const file=e.target.files?.[0];if(file)void extractResume(file);e.target.value="";}}/></label><a className="text-xs text-violet-300" href="#profile">Manage saved resume</a></div>
       <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={settings.enabled} onChange={e=>update("enabled",e.target.checked)}/> Enable scheduled runs</label>
       <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={settings.ai_enabled} onChange={e=>update("ai_enabled",e.target.checked)}/> Send verified profile facts to configured AI for fit analysis</label>
       {settings.mode==="auto_email"&&<p className="text-xs text-amber-300">By saving this mode you authorize at most three automatic emails per run, only for recent high-match posts with confirmed CV requests. Discovered public requests require the separate permission and AI eligibility verification. Review facts before enabling.</p>}
@@ -71,7 +75,8 @@ export function AgentWorkspace(){
     </div>
     <div className="rounded-xl border border-white/10 bg-[#0d111b] p-5 space-y-3">
       <h3 className="font-semibold">Connected services</h3>
-      <div className="flex items-center justify-between gap-2"><div><p>Gmail</p><p className="text-xs text-slate-400">{data?.gmailConnected?"Connected · send and check replies to application threads":"Not connected"}</p></div>{data?.gmailConnected?<button className={btn} disabled={busy} onClick={async()=>{setBusy(true);try{const res=await fetch("/api/agent/gmail/disconnect",{method:"POST"});if(!res.ok)throw new Error("Disconnect failed; try Google account settings.");await load();setMessage("Gmail disconnected.");}catch(e){setMessage(String(e));}finally{setBusy(false);}}}>Disconnect</button>:<a className={btn} href="/api/agent/gmail/connect">Connect Gmail</a>}</div>
+      <div className="flex items-center justify-between gap-2"><div><p>Gmail</p><p className="text-xs text-slate-400">{data?.gmailConnected?"Connected · send and check replies to application threads":"Not connected"}</p></div>{data?.gmailConnected?<button className={btn} disabled={busy} onClick={async()=>{setBusy(true);try{const res=await fetch("/api/agent/gmail/disconnect",{method:"POST"});if(!res.ok)throw new Error("Disconnect failed; try Google account settings.");await load();setMessage("Gmail disconnected.");}catch(e){setMessage(String(e));}finally{setBusy(false);}}}>Disconnect</button>:data&&!data.gmailSetupIssues?.length?<a className={btn} href="/api/agent/gmail/connect">Connect Gmail</a>:<button className={btn} disabled>Connect Gmail</button>}</div>
+      {!!data?.gmailSetupIssues?.length&&<div className="rounded-lg bg-amber-400/10 p-3 text-xs text-amber-200">Gmail setup needed. Add {data.gmailSetupIssues.join(", ")} to .env.local and restart Next.js. Register the callback <code>/api/agent/gmail/callback</code> in your Google OAuth web application.</div>}
       <p className="text-xs text-slate-400">AI provider: {data?.aiConfigured?"Configured":"Not configured"}. Public company boards use server-side configuration. Use the cloud browser controls below for portal login; an administrator-configured authorized adapter is required for scheduled collection.</p>
       <div className="flex flex-wrap gap-2">{portalNames.slice(0,6).map(name=><span key={name} className="rounded-md border border-white/10 px-2 py-1 text-xs text-slate-400">{name} · import</span>)}</div>
     </div>
