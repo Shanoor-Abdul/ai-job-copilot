@@ -5,6 +5,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { adapters,providerConfigured,openCloudBrowser,finishCloudBrowser,disconnectCloudBrowser } from "@/lib/agent/cloud-browser";
 import { namedPortals,knownPortalHomes } from "@/lib/agent/portal-domain";
 import { approvePortalApplication,executeBrowserApplication,executeBrowserComment } from "@/lib/agent/browser-actions";
+import { approveAdaptive,executeAdaptive,finishAdaptive } from "@/lib/agent/adaptive-career";
+import { linkedInConfigured,verifyLinkedInPost,postLinkedInMention } from "@/lib/agent/linkedin-api";
+import { linkedInPostUrn } from "@/lib/agent/linkedin-domain";
 import { recordEvent } from "@/lib/agent/application-events";
 import { deliveryKey } from "@/lib/agent/domain";
 export const runtime="nodejs";
@@ -14,6 +17,14 @@ const bodySchema=z.discriminatedUnion("action",[
   z.object({action:z.literal("finish"),portal:z.enum(namedPortals),confirmed:z.boolean()}),
   z.object({action:z.literal("disconnect"),portal:z.enum(namedPortals)}),
   z.object({action:z.literal("approve"),id:z.uuid(),portal:z.enum(namedPortals),url:z.url().refine(x=>x.startsWith("https://")),channel:z.enum(["portal","career_page"]),confirm:z.literal(true)}),
+  z.object({action:z.literal("approve_adaptive"),id:z.uuid(),url:z.url(),confirm:z.literal(true)}),
+  z.object({action:z.literal("prepare_adaptive"),id:z.uuid()}),
+  z.object({action:z.literal("submit_adaptive"),id:z.uuid(),confirm:z.literal(true)}),
+  z.object({action:z.literal("finish_adaptive"),id:z.uuid()}),
+  z.object({action:z.literal("verify_linkedin"),id:z.uuid(),urn:linkedInPostUrn,name:z.string().trim().min(1).max(200),confirm:z.literal(true)}),
+  z.object({action:z.literal("linkedin_mention"),id:z.uuid(),confirm:z.literal(true)}),
+  z.object({action:z.literal("disconnect_linkedin")}),
+  z.object({action:z.literal("review_alert"),id:z.uuid(),title:z.string().trim().min(1).max(200),company:z.string().trim().min(1).max(200),location:z.string().trim().max(250),description:z.string().trim().max(20000),published_at:z.iso.datetime({offset:true}),confirm:z.literal(true)}),
   z.object({action:z.literal("prepare"),id:z.uuid()}),
   z.object({action:z.literal("submit"),id:z.uuid(),confirm:z.literal(true)}),
   z.object({action:z.literal("auto_comment"),id:z.uuid(),confirm:z.literal(true)}),
@@ -26,14 +37,16 @@ export async function GET(){
   const id=await userId();if(!id)return err("Sign in first.",401);
   try{
     const db=createAdminClient(),configured=adapters();
-    const [connections,events,sources]=await Promise.all([
+    const [connections,events,sources,linkedin,careers]=await Promise.all([
       db.from("agent_portal_connections").select("portal,status,manual_expires_at,last_checked_at,last_error").eq("user_id",id),
       db.from("agent_application_events").select("*").eq("user_id",id).order("created_at",{ascending:false}).limit(250),
-      db.from("agent_source_checks").select("*").eq("user_id",id).order("checked_at",{ascending:false}).limit(100)
+      db.from("agent_source_checks").select("*").eq("user_id",id).order("checked_at",{ascending:false}).limit(100),
+      db.from("agent_linkedin_oauth").select("expires_at").eq("user_id",id).maybeSingle(),
+      db.from("agent_career_sessions").select("opportunity_id,state,expires_at").eq("user_id",id)
     ]);
-    if(connections.error||events.error||sources.error)throw new Error("Cloud workflow migration required.");
+    if(connections.error||events.error||sources.error||linkedin.error||careers.error)throw new Error("Cloud workflow migration required.");
     const portals=namedPortals.map(portal=>({portal,available:!!(knownPortalHomes[portal]||configured.some(a=>a.portal===portal)),adapter:configured.some(a=>a.portal===portal),sources:configured.find(a=>a.portal===portal)?.sources.map(s=>s.channel)||[],application:!!configured.find(a=>a.portal===portal)?.application,comment:!!configured.find(a=>a.portal===portal)?.comment,...connections.data?.find(c=>c.portal===portal)}));
-    return NextResponse.json({providerConfigured:providerConfigured(),portals,events:events.data,sources:sources.data});
+    return NextResponse.json({providerConfigured:providerConfigured(),linkedinConfigured:linkedInConfigured(),linkedinConnected:!!linkedin.data&&Date.parse(linkedin.data.expires_at)>Date.now(),careers:careers.data,portals,events:events.data,sources:sources.data});
   }catch{return err("Apply the cloud workflow migration and check the adapter configuration.",503);}
 }
 export async function POST(request:NextRequest){
@@ -47,6 +60,14 @@ export async function POST(request:NextRequest){
       case "finish":await finishCloudBrowser(db,id,p.portal,p.confirmed);return NextResponse.json({ok:true});
       case "disconnect":await disconnectCloudBrowser(db,id,p.portal);return NextResponse.json({ok:true});
       case "approve":await approvePortalApplication(db,id,p.id,p.portal,p.url,p.channel);return NextResponse.json({ok:true});
+      case "approve_adaptive":await approveAdaptive(db,id,p.id,p.url);return NextResponse.json({ok:true});
+      case "prepare_adaptive":return NextResponse.json(await executeAdaptive(db,id,p.id,false));
+      case "submit_adaptive":return NextResponse.json(await executeAdaptive(db,id,p.id,true));
+      case "finish_adaptive":await finishAdaptive(db,id,p.id);return NextResponse.json({ok:true});
+      case "verify_linkedin":await verifyLinkedInPost(db,id,p.id,p.urn,p.name);return NextResponse.json({ok:true});
+      case "linkedin_mention":return NextResponse.json(await postLinkedInMention(db,id,p.id));
+      case "disconnect_linkedin":{const result=await db.from("agent_linkedin_oauth").delete().eq("user_id",id);if(result.error)throw new Error("Could not disconnect API token.");return NextResponse.json({ok:true});}
+      case "review_alert":{const result=await db.from("agent_opportunities").update({title:p.title,company:p.company,location:p.location,description:p.description,published_at:p.published_at,status:"review"}).eq("user_id",id).eq("id",p.id).eq("discovery_channel","job_alert").eq("email_status","not_sent").is("application_channel",null).select("id");if(result.error||!result.data?.length)throw new Error("Alert opportunity unavailable.");return NextResponse.json({ok:true});}
       case "prepare":return NextResponse.json(await executeBrowserApplication(db,id,p.id,false));
       case "submit":return NextResponse.json(await executeBrowserApplication(db,id,p.id,true));
       case "auto_comment":return NextResponse.json(await executeBrowserComment(db,id,p.id));

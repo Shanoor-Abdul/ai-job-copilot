@@ -17,7 +17,7 @@ export function encryptToken(token:string,userId:string) {
   const ciphertext=Buffer.concat([cipher.update(token,"utf8"),cipher.final()]);
   return [iv,cipher.getAuthTag(),ciphertext].map(x=>x.toString("base64url")).join(".");
 }
-function decryptToken(token:string,userId:string) {
+export function decryptToken(token:string,userId:string) {
   const [iv,tag,body]=token.split(".").map(x=>Buffer.from(x,"base64url"));
   const cipher=createDecipheriv("aes-256-gcm",key(),iv);
   cipher.setAAD(Buffer.from(userId));cipher.setAuthTag(tag);

@@ -3,6 +3,8 @@ export const namedPortals = ["LinkedIn","NaukriGulf","Indeed","Bayt","GulfTalent
 export const sourceChannels=["personal_feed","hiring_posts","jobs","career_page"] as const;
 export const portalPermissionSchema=z.object({
   portal_monitoring:z.boolean().default(false),
+  monitor_job_alerts:z.boolean().default(false),
+  allow_adaptive_career:z.boolean().default(false),
   allow_discovered_email:z.boolean().default(false),
   enabled_portals:z.array(z.enum(namedPortals)).max(7).default([]),
   allow_browser_preparation:z.boolean().default(false),
@@ -10,6 +12,8 @@ export const portalPermissionSchema=z.object({
   allow_comment:z.boolean().default(false),
   form_facts:z.object({
     full_name:z.string().trim().max(200).optional(),
+    first_name:z.string().trim().max(100).optional(),
+    last_name:z.string().trim().max(100).optional(),
     email:z.email().max(254).or(z.literal("")).optional(),
     phone:z.string().trim().max(100).optional(),
     location:z.string().trim().max(200).optional(),

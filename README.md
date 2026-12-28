@@ -90,3 +90,5 @@ Run all SQL migrations in chronological order after the base schema, including t
 ## Agent workspace (v2)
 
 See [Agent setup and operational guide](docs/AGENT_SETUP.md) for the new private workflow, Gmail OAuth, resume extraction, runner, browser adapter, and limitations.
+
+For the current adaptive browser and authorized monitoring workflow, see [Adaptive workflow](docs/ADAPTIVE_WORKFLOW.md).

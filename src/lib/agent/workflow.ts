@@ -1,5 +1,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { canonicalUrl, defaultSettings, settingsSchema, matchJob, deliveryKey, applicationText, isRecent, type Settings, type ImportJob } from "./domain";
+import { collectJobAlerts } from "./job-alerts";
+import { collectAuthorizedFeeds } from "./authorized-feeds";
+import { executeAdaptive } from "./adaptive-career";
+import { postLinkedInMention } from "./linkedin-api";
 import { collectPortals } from "./portal-worker";
 import { executeBrowserApplication,executeBrowserComment } from "./browser-actions";
 import { recordEvent } from "./application-events";
@@ -99,6 +103,8 @@ export async function runAgent(db:Db,userId?:string){
     const run=await db.from("agent_runs").insert({user_id:id}).select("id").single();fail(run.error);if(!run.data)throw new Error("Unable to create run report");runId=run.data.id;
     const profile=await getProfile(db,id);
     try{report.sourceChecks=await collectPortals(db,id,settings,runId!);report.newJobs+=report.sourceChecks.reduce((sum,r)=>sum+r.new_count,0);if(report.sourceChecks.some(r=>r.status!=="success"))report.errors.push("Some selected portal sources were not fully checked. See source coverage.");}catch{report.errors.push("Cloud portal collection failed; public sources will still be checked.");}
+    try{const sources=await collectAuthorizedFeeds(db,id,settings,runId!);report.sourceChecks.push(...sources);report.newJobs+=sources.reduce((n,r)=>n+r.new_count,0);if(sources.some(r=>r.status!=="success"))report.errors.push("Authorized feed not fully checked.");}catch{report.errors.push("Authorized feed unavailable.");}
+    try{const alerts=await collectJobAlerts(db,id,settings,runId!);report.sourceChecks.push(...alerts);report.newJobs+=alerts.reduce((n,r)=>n+r.new_count,0);if(alerts.some(r=>r.status!=="success"))report.errors.push("Some job alerts were not fully checked.");}catch{report.errors.push("Job alert monitoring unavailable.");}
     const sync=await db.from("job_sync_runs").select("status,completed_at,source_results").order("started_at",{ascending:false}).limit(1).maybeSingle();
     if(sync.error||!sync.data)report.limitations.push("No public-board sync report available; configure job collection.");else report.limitations.push("Latest public-board sync: "+sync.data.status+" at "+(sync.data.completed_at||"in progress"));
     const cutoff=new Date(Date.now()-settings.lookback_hours*3600000).toISOString();
@@ -132,12 +138,12 @@ export async function runAgent(db:Db,userId?:string){
       }
     }
     if(settings.enabled&&settings.allow_portal_submit&&settings.mode!=="discover"){
-      const queue=await db.from("agent_opportunities").select("id").eq("user_id",id).eq("status","approved").eq("email_status","not_sent").not("planned_channel","is",null).gte("published_at",cutoff).limit(1);
-      fail(queue.error);for(const job of queue.data||[]){try{await executeBrowserApplication(db,id,job.id,true,true);report.portalApplied++;}catch{report.errors.push("Approved browser application needs review or confirmation.");}}
+      const queue=await db.from("agent_opportunities").select("id,application_portal").eq("user_id",id).eq("status","approved").eq("email_status","not_sent").not("planned_channel","is",null).gte("published_at",cutoff).limit(1);
+      fail(queue.error);for(const job of queue.data||[]){try{if(job.application_portal==="Adaptive career"){const result=await executeAdaptive(db,id,job.id,true,true);if(result.status==="confirmed")report.portalApplied++;else report.errors.push("Career form prepared for manual review.");}else{await executeBrowserApplication(db,id,job.id,true,true);report.portalApplied++;}}catch{report.errors.push("Approved browser application needs review or confirmation.");}}
     }
     if(settings.enabled&&settings.allow_comment&&settings.mode!=="discover"){
-      const queue=await db.from("agent_opportunities").select("id").eq("user_id",id).eq("email_status","sent").eq("comment_status","not_posted").not("recruiter_name","is",null).gte("published_at",cutoff).limit(1);
-      fail(queue.error);for(const job of queue.data||[]){try{await executeBrowserComment(db,id,job.id);report.commentsPosted++;}catch{report.errors.push("Comment requires permitted adapter or manual review.");}}
+      const queue=await db.from("agent_opportunities").select("id,portal,linkedin_post_urn").eq("user_id",id).eq("email_status","sent").eq("comment_status","not_posted").not("recruiter_name","is",null).gte("published_at",cutoff).limit(1);
+      fail(queue.error);for(const job of queue.data||[]){try{if(job.portal==="LinkedIn"&&job.linkedin_post_urn)await postLinkedInMention(db,id,job.id,true);else await executeBrowserComment(db,id,job.id);report.commentsPosted++;}catch{report.errors.push("Comment requires permitted adapter or manual review.");}}
     }
     const {data:sent,error:sentError}=await db.from("agent_opportunities").select("id,gmail_thread_id,gmail_message_id,reply_count").eq("user_id",id).eq("email_status","sent").not("gmail_thread_id","is",null).order("sent_at",{ascending:false}).limit(10);fail(sentError);
     if(sent?.length){

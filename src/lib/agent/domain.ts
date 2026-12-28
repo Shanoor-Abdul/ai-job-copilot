@@ -17,7 +17,7 @@ export const importSchema = z.object({
   published_at:z.iso.datetime({offset:true}).nullable(), recruiter_email:z.email().max(254).nullable().default(null),
   email_verified:z.boolean().default(false),
   recruiter_name:z.string().trim().max(200).nullable().optional(),
-  discovery_channel:z.enum(["manual","personal_feed","hiring_posts","jobs","career_page","public_board"]).default("manual"),
+  discovery_channel:z.enum(["manual","personal_feed","hiring_posts","jobs","career_page","public_board","job_alert"]).default("manual"),
 }).refine(x=>!x.email_verified || (!!x.recruiter_email && x.description.toLowerCase().includes(x.recruiter_email.toLowerCase())), "Verified email must appear in the supplied hiring post");
 export type ImportJob = z.infer<typeof importSchema>;
 export function canonicalUrl(value:string) {

@@ -119,6 +119,8 @@ export default async function Home() {
             </div>
           </section>
 
+          <ResumeManager />
+          <AgentWorkspace />
           <section id="jobs" className="scroll-mt-6">
             <div className="mb-4"><h2 className="text-lg font-semibold">Jobs matched to your profile</h2><p className="mt-1 text-xs text-slate-500">Search every imported active listing, customize your technology stack, and compare the strongest matches first.</p></div>
             <JobExplorer jobs={allJobs} initialTechStack={techStack} />
@@ -138,8 +140,7 @@ export default async function Home() {
 
           </div>
 
-          <ResumeManager />
-          <AgentWorkspace />
+
           <footer className="flex flex-col justify-between gap-2 border-t border-white/[0.07] pt-5 text-[11px] text-slate-600 sm:flex-row"><span>Saudi Job Copilot · Personal workspace</span><span>Source-backed listings · Review-first applications</span></footer>
         </div>
       </section>
