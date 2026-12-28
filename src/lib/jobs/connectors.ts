@@ -49,7 +49,7 @@ export async function fetchGreenhouse(boardToken: string): Promise<NormalizedJob
       companyName: String(data.name || boardToken), title: String(job.title || "Untitled role"),
       locationText: location, city: cityFromLocation(location), country: countryFromLocation(location),
       workplaceType: workplaceType(location),
-      description, applyUrl, publishedAt: asDate(job.updated_at), sourceUpdatedAt: asDate(job.updated_at),
+      description, applyUrl, publishedAt: null, sourceUpdatedAt: asDate(job.updated_at),
       isActive: Boolean(applyUrl), contentHash: hash(`${job.title}|${location}|${description}|${applyUrl}`)
     } satisfies NormalizedJob;
   }).filter((job: NormalizedJob) => job.applyUrl);

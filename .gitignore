@@ -8,3 +8,6 @@ out
 .env.*
 !.env.example
 tsconfig.tsbuildinfo
+.browser-profiles/
+browser-jobs.json
+browser-config.local.json

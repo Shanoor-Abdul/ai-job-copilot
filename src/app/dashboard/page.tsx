@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 import { scoreJob } from "@/lib/jobs/scoring";
 import type { JobRecord } from "@/lib/jobs/types";
 import { ResumeManager } from "@/components/resume-manager";
+import { AgentWorkspace } from "@/components/agent-workspace";
+import { redirect } from "next/navigation";
 import { JobExplorer } from "@/components/job-explorer";
 
 async function getJobs(): Promise<JobRecord[]> {
@@ -34,6 +36,7 @@ function initials(name: string) { return name.split(/\s+/).slice(0, 2).map((p) =
 export default async function Home() {
   const supabaseAuth = await createClient();
   const { data: { user } } = await supabaseAuth.auth.getUser();
+  if (!user) redirect("/login");
   const fullName = typeof user?.user_metadata?.full_name === "string" ? user.user_metadata.full_name.trim() : "";
   const displayName = fullName || user?.email?.split("@")[0] || "Job seeker";
   const userInitials = initials(displayName);
@@ -47,7 +50,7 @@ export default async function Home() {
       techStack = Array.isArray(profile?.tech_stack) ? profile.tech_stack.filter((skill): skill is string => typeof skill === "string") : [];
     } catch { hasResume = false; }
   }
-  const sourcesConnected = Boolean(process.env.GREENHOUSE_BOARD_TOKENS || process.env.LEVER_SITE_NAMES);
+  const sourcesConnected = Boolean(process.env.GREENHOUSE_BOARD_TOKENS || process.env.LEVER_SITE_NAMES || process.env.ASHBY_JOB_BOARD_NAMES);
   const readinessCount = 2 + Number(hasResume) + Number(sourcesConnected);
   const readinessPercent = Math.round((readinessCount / 4) * 100);
   const readinessLabel = readinessCount === 4 ? "Profile ready" : "Setup needed";
@@ -74,7 +77,7 @@ export default async function Home() {
         <div className="mb-3 mt-9 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-600">Preferences</div>
         <nav className="space-y-1 text-sm">
           <a className="flex items-center gap-3 rounded-xl px-3 py-3 text-slate-400 hover:bg-white/[0.04]" href="#sources"><Activity size={17}/> Data sources</a>
-          <a className="flex items-center gap-3 rounded-xl px-3 py-3 text-slate-400 hover:bg-white/[0.04]" href="#settings"><Settings2 size={17}/> Settings</a>
+          <a className="flex items-center gap-3 rounded-xl px-3 py-3 text-slate-400 hover:bg-white/[0.04]" href="#automation"><Settings2 size={17}/> Agent workspace</a>
         </nav>
         <div className="mt-auto rounded-2xl border border-violet-400/15 bg-gradient-to-br from-violet-500/10 to-indigo-500/[0.03] p-4">
           <div className="mb-3 flex h-8 w-8 items-center justify-center rounded-lg bg-violet-400/15 text-violet-200"><Zap size={16}/></div>
@@ -127,7 +130,7 @@ export default async function Home() {
               <div className="mt-5 space-y-3">
                 <SourceRow name="Greenhouse" description="Public job board API" tag={process.env.GREENHOUSE_BOARD_TOKENS ? "Configured" : "Needs setup"} />
                 <SourceRow name="Lever" description="Public postings API" tag={process.env.LEVER_SITE_NAMES ? "Configured" : "Needs setup"} />
-                <SourceRow name="Company career pages" description="Add per-company approved connectors" tag="Planned"/>
+                <SourceRow name="Ashby" description="Public job board API" tag={process.env.ASHBY_JOB_BOARD_NAMES ? "Configured" : "Needs setup"}/><SourceRow name="Company career pages" description="Add per-company approved connectors" tag="Planned"/>
                 <SourceRow name="LinkedIn and other platforms" description="Official or otherwise authorized integrations only" tag="Restricted"/>
               </div>
               <p className="mt-4 rounded-lg bg-white/[0.03] p-3 text-[11px] leading-5 text-slate-500">Source configuration is server-side. Do not add secrets to browser code. This starter does not scrape LinkedIn.</p>
@@ -136,6 +139,7 @@ export default async function Home() {
           </div>
 
           <ResumeManager />
+          <AgentWorkspace />
           <footer className="flex flex-col justify-between gap-2 border-t border-white/[0.07] pt-5 text-[11px] text-slate-600 sm:flex-row"><span>Saudi Job Copilot · Personal workspace</span><span>Source-backed listings · Review-first applications</span></footer>
         </div>
       </section>

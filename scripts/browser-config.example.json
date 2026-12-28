@@ -1,0 +1,29 @@
+{
+  "authorized": false,
+  "permissionNote": "Replace with the specific authorization for automated access to this site.",
+  "portal": "Other",
+  "profileDir": ".browser-profiles/example-user",
+  "allowedOrigins": ["https://jobs.example.com", "http://localhost:3000"],
+  "loginUrl": "https://jobs.example.com/login",
+  "listUrl": "https://jobs.example.com/jobs",
+  "headless": false,
+  "maxPages": 3,
+  "selectors": {
+    "card": ".job",
+    "link": "a.job-link",
+    "title": ".title",
+    "company": ".company",
+    "location": ".location",
+    "description": ".description",
+    "published": "time",
+    "next": "a.next"
+  },
+  "loginRequiredSelector": "form#login",
+  "challengeSelector": "[data-verification-required]",
+  "output": "browser-jobs.json",
+  "applicationUrl": "https://jobs.example.com/apply/123",
+  "fields": [
+    {"selector":"input[name=fullName]","kind":"text","value":"Confirmed candidate name"},
+    {"selector":"input[type=file]","kind":"file","value":"/absolute/path/to/resume.pdf"}
+  ]
+}
