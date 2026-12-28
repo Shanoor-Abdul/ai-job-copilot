@@ -7,13 +7,20 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "browser:agent": "node scripts/browser-agent.mjs",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@browserbasehq/sdk": "^2.31.0",
     "@supabase/ssr": "^0.7.0",
     "@supabase/supabase-js": "^2.57.0",
+    "cheerio": "^1.2.0",
     "lucide-react": "^0.468.0",
+    "mammoth": "^1.13.1",
     "next": "^15.5.0",
+    "pdf-parse": "^2.4.5",
+    "playwright": "^1.66.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^4.0.0"

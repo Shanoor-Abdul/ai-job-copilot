@@ -1,0 +1,22 @@
+name: Agent workflow scheduler
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-workflow-scheduler
+  cancel-in-progress: false
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Run next due agent
+        env:
+          APP_URL: ${{ secrets.JOB_COPILOT_APP_URL }}
+          JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
+        run: |
+          test -n "$APP_URL" && test -n "$JOB_SYNC_SECRET"
+          curl --silent --show-error --fail-with-body --max-time 310 --request POST "${APP_URL%/}/api/agent/tick" --header "Authorization: Bearer $JOB_SYNC_SECRET"

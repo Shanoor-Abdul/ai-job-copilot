@@ -86,3 +86,9 @@ Signed-in users can request an on-demand Claude analysis from a job card. It eva
 ## Application tracking and personalized analysis
 
 Run all SQL migrations in chronological order after the base schema, including the Ashby source and profile technology stack migrations. Save imported jobs from the explorer, track them through review, submission, interview and other stages, and save private notes. Tracking is per authenticated user and duplicate saves preserve existing status. Apply on the employer site and update the status yourself; no external application or email is sent by this feature. On each listing, optional Claude analysis uses saved profile preferences and the listing text, not invented experience or the uploaded CV.
+
+## Agent workspace (v2)
+
+See [Agent setup and operational guide](docs/AGENT_SETUP.md) for the new private workflow, Gmail OAuth, resume extraction, runner, browser adapter, and limitations.
+
+For the current adaptive browser and authorized monitoring workflow, see [Adaptive workflow](docs/ADAPTIVE_WORKFLOW.md).

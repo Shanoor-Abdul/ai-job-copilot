@@ -1,0 +1,33 @@
+[
+  {
+    "portal": "Other",
+    "permissionNote": "Example only; replace with the actual operator authorization for this site.",
+    "homeUrl": "https://jobs.example.com/login",
+    "allowedDomains": ["jobs.example.com"],
+    "loginRequired": "form#login",
+    "challenge": "[data-verification-required]",
+    "sources": [
+      {"channel": "jobs", "publicCvRequests": false, "url": "https://jobs.example.com/jobs",
+       "card": ".job", "title": ".title", "company": ".company", "link": "a.job-link",
+       "location": ".location", "description": ".description", "published": "time", "recruiter": ".recruiter", "next": "a.next"}
+    ],
+    "application": {
+      "urlPrefix": "https://jobs.example.com/apply",
+      "form": "form#application",
+      "fields": [
+        {"key": "full_name", "selector": "input[name=fullName]", "kind": "text"},
+        {"key": "email", "selector": "input[name=email]", "kind": "text"},
+        {"key": "resume", "selector": "input[type=file]", "kind": "file"}
+      ],
+      "submit": "button[type=submit]",
+      "success": "[data-application-confirmation]"
+    },
+    "comment": {
+      "urlPrefix": "https://jobs.example.com/posts",
+      "editor": "[contenteditable=true]",
+      "mentionOptions": "[role=listbox]",
+      "submit": "button[data-post-comment]",
+      "success": "[data-new-comment-confirmation]"
+    }
+  }
+]
