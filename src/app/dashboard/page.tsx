@@ -1,6 +1,6 @@
 import {
-  Activity, ArrowUpRight, Bell, BriefcaseBusiness, CheckCircle2, ChevronDown,
-  CircleHelp, FileText, Filter, LayoutDashboard, MapPin, Search, Settings2,
+  Activity, ArrowUpRight, Bell, BriefcaseBusiness, CheckCircle2,
+  CircleHelp, FileText, LayoutDashboard, MapPin, Search, Settings2,
   Sparkles, Target, TrendingUp, Zap
 } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -8,7 +8,6 @@ import { createClient } from "@/lib/supabase/server";
 import { scoreJob } from "@/lib/jobs/scoring";
 import type { JobRecord } from "@/lib/jobs/types";
 import { ResumeManager } from "@/components/resume-manager";
-import { AIJobAnalysis } from "@/components/ai-job-analysis";
 import { JobExplorer } from "@/components/job-explorer";
 
 async function getJobs(): Promise<JobRecord[]> {
@@ -32,12 +31,6 @@ async function getJobs(): Promise<JobRecord[]> {
 }
 
 function initials(name: string) { return name.split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase(); }
-function timeAgo(date: string | null) {
-  if (!date) return "Date not provided";
-  const days = Math.max(0, Math.floor((Date.now() - new Date(date).getTime()) / 86400000));
-  return days === 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`;
-}
-
 export default async function Home() {
   const supabaseAuth = await createClient();
   const { data: { user } } = await supabaseAuth.auth.getUser();
@@ -75,7 +68,7 @@ export default async function Home() {
         <nav className="space-y-1 text-sm">
           <a className="flex items-center gap-3 rounded-xl border border-violet-400/15 bg-violet-500/10 px-3 py-3 font-medium text-violet-200" href="#"><LayoutDashboard size={17}/> Overview <span className="ml-auto h-1.5 w-1.5 rounded-full bg-violet-400"/></a>
           <a className="flex items-center gap-3 rounded-xl px-3 py-3 text-slate-400 transition hover:bg-white/[0.04] hover:text-white" href="#jobs"><BriefcaseBusiness size={17}/> Discover jobs</a>
-          <a className="flex items-center gap-3 rounded-xl px-3 py-3 text-slate-400 transition hover:bg-white/[0.04] hover:text-white" href="#applications"><FileText size={17}/> Applications <span className="ml-auto rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px]">0</span></a>
+          <a className="flex items-center gap-3 rounded-xl px-3 py-3 text-slate-400 transition hover:bg-white/[0.04] hover:text-white" href="#applications"><FileText size={17}/> Applications</a>
           <a className="flex items-center gap-3 rounded-xl px-3 py-3 text-slate-400 transition hover:bg-white/[0.04] hover:text-white" href="#profile"><Target size={17}/> My profile</a>
         </nav>
         <div className="mb-3 mt-9 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-600">Preferences</div>
@@ -139,11 +132,7 @@ export default async function Home() {
               </div>
               <p className="mt-4 rounded-lg bg-white/[0.03] p-3 text-[11px] leading-5 text-slate-500">Source configuration is server-side. Do not add secrets to browser code. This starter does not scrape LinkedIn.</p>
             </section>
-            <section id="applications" className="scroll-mt-6 rounded-2xl border border-white/[0.08] bg-[#0d111b] p-5 md:p-6">
-              <div className="flex items-start justify-between"><div><h2 className="font-semibold">Application pipeline</h2><p className="mt-1 text-xs text-slate-500">Keep every application organized</p></div><div className="rounded-lg border border-white/[0.08] p-2 text-slate-400"><FileText size={17}/></div></div>
-              <div className="mt-5 grid grid-cols-2 gap-3">{[["Saved","0"],["Ready to review","0"],["Submitted","0"],["Interviews","0"]].map(([label,value])=><div key={label} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4"><div className="text-2xl font-semibold">{value}</div><div className="mt-1 text-xs text-slate-500">{label}</div></div>)}</div>
-              <div className="mt-4 flex gap-3 rounded-xl border border-dashed border-white/[0.1] p-4"><div className="mt-0.5 text-violet-300"><CheckCircle2 size={17}/></div><div><div className="text-sm font-medium">Review-first application flow</div><p className="mt-1 text-xs leading-5 text-slate-500">The database supports application tracking. Submission integrations remain disabled until the platform and approval safeguards are implemented.</p></div></div>
-            </section>
+
           </div>
 
           <ResumeManager />
